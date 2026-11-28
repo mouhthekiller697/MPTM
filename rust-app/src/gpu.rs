@@ -34,7 +34,8 @@ pub fn info() -> Vec<GpuInfo> {
 
     #[cfg(target_os = "windows")]
     {
-        run(
+        let mut gpus = nvidia_info();
+        for name in run(
             "powershell",
             &[
                 "-NoProfile",
@@ -46,12 +47,18 @@ pub fn info() -> Vec<GpuInfo> {
         .unwrap_or_default()
         .lines()
         .filter(|name| !name.trim().is_empty())
-        .map(|name| GpuInfo {
-            name: name.trim().to_string(),
-            driver: "Windows display driver".into(),
-            ..Default::default()
-        })
-        .collect()
+        {
+            let name = name.trim();
+            if gpus.iter().any(|gpu| gpu.name.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            gpus.push(GpuInfo {
+                name: name.to_string(),
+                driver: "Windows display driver".into(),
+                ..Default::default()
+            });
+        }
+        gpus
     }
 
     #[cfg(target_os = "macos")]
@@ -88,7 +95,7 @@ pub fn process_usage() -> HashMap<u32, f32> {
     per_pid
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn nvidia_info() -> Vec<GpuInfo> {
     let Some(out) = run(
         "nvidia-smi",

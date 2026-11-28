@@ -73,7 +73,7 @@ fn state() -> sampler::State {
         swap_total: 0,
         gpus: vec![gpu::GpuInfo {
             name: "Benchmark GPU".into(),
-            util: 30.0,
+            util: Some(30.0),
             vram_used: 5_000_000_000,
             vram_total: 12_000_000_000,
             temp: Some(61.0),

@@ -858,158 +858,76 @@ pub fn storage_tab(ui: &mut Ui, s: &Settings, st: &State, u: &mut StorageUi) {
 #[derive(Default)]
 pub struct SpecsUi {
     pub data: Option<Specs>,
-    pub sub: usize,
-}
-
-fn cpu_brand(name: &str) -> &'static str {
-    let name = name.to_ascii_lowercase();
-    if name.contains("intel") {
-        "Intel CPU"
-    } else if name.contains("amd") {
-        "AMD CPU"
-    } else if name.contains("apple") {
-        "Apple CPU"
-    } else {
-        "CPU"
-    }
-}
-
-fn gpu_brand(name: &str) -> String {
-    let name = name.to_ascii_lowercase();
-    if name.contains("nvidia") || name.contains("geforce") || name.contains("quadro") {
-        "NVIDIA GPU".into()
-    } else if name.contains("amd") || name.contains("radeon") {
-        "AMD GPU".into()
-    } else if name.contains("intel") {
-        "Intel GPU".into()
-    } else if name.contains("apple") {
-        "Apple GPU".into()
-    } else {
-        "GPU".into()
-    }
 }
 
 pub fn specs_tab(ui: &mut Ui, s: &Settings, st: &State, u: &mut SpecsUi) {
     let data = u.data.get_or_insert_with(specs::collect).clone();
-    let names = ["CPU", "Mainboard", "Memory", "GPU", "System"];
-    ui.horizontal_wrapped(|ui| {
-        for (i, n) in names.iter().enumerate() {
-            ui.selectable_value(&mut u.sub, i, *n);
-        }
-    });
-    ui.add_space(6.0);
-    if u.sub == 0 || u.sub == 3 || u.sub == 4 {
-        card(ui, s, "Detected hardware logos", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if u.sub == 0 {
-                    let cpu = data
-                        .cpu
-                        .first()
-                        .map(|(_, name)| name.as_str())
-                        .unwrap_or("CPU");
-                    ui.label(RichText::new(cpu_brand(cpu)).strong().color(C_CPU));
-                }
-                if u.sub == 3 {
-                    if st.snap.gpus.is_empty() {
-                        ui.label(mute(s, "GPU not detected"));
-                    }
-                    for gpu in &st.snap.gpus {
-                        ui.label(RichText::new(gpu_brand(&gpu.name)).strong().color(C_GPU))
-                            .on_hover_text(&gpu.name);
-                    }
-                }
-                if u.sub == 4 {
-                    let (logo, name) = match std::env::consts::OS {
-                        "linux" => ("LNX", "Linux"),
-                        "windows" => ("⊞", "Windows"),
-                        "macos" => ("APL", "macOS"),
-                        other => ("OS", other),
-                    };
-                    ui.label(
-                        RichText::new(format!("{logo} {name}"))
-                            .strong()
-                            .color(s.accent()),
-                    );
-                }
-            });
-        });
-        ui.add_space(8.0);
-    }
-
-    let rows: Vec<(String, String)> = match u.sub {
-        0 => {
-            let mut r = data.cpu.clone();
-            r.push((
-                "Current clock (avg)".into(),
-                format!("{} MHz", st.snap.freq_mhz),
-            ));
-            r.push(("Current load".into(), format!("{:.1}%", st.snap.cpu)));
-            r
-        }
-        1 => data.board.clone(),
-        2 => {
-            let mut r = data.memory.clone();
-            r.push(("In use".into(), bytes(st.snap.mem_used)));
-            r.push(("Swap in use".into(), bytes(st.snap.swap_used)));
-            r
-        }
-        3 => {
-            let mut rows = Vec::new();
-            for (i, g) in st.snap.gpus.iter().enumerate() {
-                let prefix = format!("GPU {}", i + 1);
-                rows.push((format!("{prefix} name"), g.name.clone()));
-                rows.push((format!("{prefix} driver"), g.driver.clone()));
-                rows.push((format!("{prefix} utilization"), format!("{:.0}%", g.util)));
-                if g.vram_total > 0 {
-                    rows.push((
-                        format!("{prefix} VRAM"),
-                        format!("{} / {}", bytes(g.vram_used), bytes(g.vram_total)),
-                    ));
-                }
-                if let Some(t) = g.temp {
-                    rows.push((format!("{prefix} temperature"), format!("{t:.0} °C")));
-                }
-                if let Some(w) = g.power_w {
-                    rows.push((format!("{prefix} power draw"), format!("{w:.0} W")));
-                }
-            }
-            if rows.is_empty() {
-                rows.push(("GPU".into(), "No display adapter detected".into()));
-            }
-            rows
-        }
-        _ => data.system.clone(),
-    };
-
-    card(
-        ui,
-        s,
-        &format!("{} information", names[u.sub.min(4)]),
-        |ui| {
-            egui::Grid::new("specs_grid")
+    let rows = |ui: &mut Ui, title: &str, values: &[(String, String)]| {
+        card(ui, s, title, |ui| {
+            egui::Grid::new(title)
                 .striped(true)
                 .num_columns(2)
                 .spacing([30.0, 7.0])
                 .show(ui, |ui| {
-                    for (k, v) in &rows {
-                        ui.label(mute(s, k));
-                        ui.label(RichText::new(v).strong());
+                    for (key, value) in values {
+                        ui.label(mute(s, key));
+                        ui.label(RichText::new(value).strong());
                         ui.end_row();
                     }
                 });
-        },
-    );
-    if u.sub == 0 {
-        ui.add_space(8.0);
-        card(ui, s, "Sensors", |ui| {
-            if st.snap.temps.is_empty() {
-                ui.label(mute(s, "No temperature sensors exposed."));
-            }
-            for (n, t) in &st.snap.temps {
-                ui.label(format!("{n}: {t:.0} °C"));
-            }
         });
+        ui.add_space(8.0);
+    };
+
+    let mut cpu = data.cpu.clone();
+    cpu.push(("Current clock (avg)".into(), format!("{} MHz", st.snap.freq_mhz)));
+    cpu.push(("Current load".into(), format!("{:.1}%", st.snap.cpu)));
+    rows(ui, "CPU", &cpu);
+
+    rows(ui, "Mainboard", &data.board);
+
+    let mut memory = data.memory.clone();
+    memory.push(("In use".into(), bytes(st.snap.mem_used)));
+    memory.push(("Swap in use".into(), bytes(st.snap.swap_used)));
+    rows(ui, "Memory", &memory);
+
+    let mut gpus = Vec::new();
+    for (i, gpu) in st.snap.gpus.iter().enumerate() {
+        let prefix = format!("GPU {}", i + 1);
+        gpus.push((format!("{prefix} name"), gpu.name.clone()));
+        gpus.push((format!("{prefix} driver"), gpu.driver.clone()));
+        gpus.push((
+            format!("{prefix} utilization"),
+            gpu.util.map(|value| format!("{value:.0}%")).unwrap_or_else(|| "Unavailable".into()),
+        ));
+        if gpu.vram_total > 0 {
+            gpus.push((
+                format!("{prefix} VRAM"),
+                format!("{} / {}", bytes(gpu.vram_used), bytes(gpu.vram_total)),
+            ));
+        }
+        if let Some(temp) = gpu.temp {
+            gpus.push((format!("{prefix} temperature"), format!("{temp:.0} °C")));
+        }
+        if let Some(power) = gpu.power_w {
+            gpus.push((format!("{prefix} power draw"), format!("{power:.0} W")));
+        }
     }
+    if gpus.is_empty() {
+        gpus.push(("GPU".into(), "No display adapter detected".into()));
+    }
+    rows(ui, "GPU", &gpus);
+
+    rows(ui, "System", &data.system);
+
+    card(ui, s, "Sensors", |ui| {
+        if st.snap.temps.is_empty() {
+            ui.label(mute(s, "No temperature sensors exposed."));
+        }
+        for (name, temp) in &st.snap.temps {
+            ui.label(format!("{name}: {temp:.0} °C"));
+        }
+    });
 }
 
 // ───────────────────────────── Startup ─────────────────────────────
