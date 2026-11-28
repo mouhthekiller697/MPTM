@@ -52,7 +52,7 @@ Windows needs the MSVC Rust toolchain and Visual Studio Build Tools with *Deskto
 ## Platform notes
 
 * CPU inventory and usage are collected through sysinfo across supported operating systems.
-* Linux detects NVIDIA through `nvidia-smi` and all DRM adapters through `/sys/class/drm`; AMD/Intel telemetry is read when their drivers expose counters. Windows and macOS enumerate their available display adapters, although telemetry depends on platform drivers.
+* Linux detects NVIDIA through `nvidia-smi` and all DRM adapters through `/sys/class/drm`; AMD utilization uses driver counters, while Intel i915/xe utilization can be estimated from GPU idle-residency counters. Windows and macOS enumerate their available display adapters, although telemetry depends on platform drivers.
 * Linux S.M.A.R.T. reads run as the current user first, then use `pkexec` to request authentication when needed. Install `smartmontools` and polkit for this feature.
 * The Applications tab resolves icons from installed Linux `.desktop` launchers. If no matching icon is available, the process name remains visible.
 * Font selection lists installed TrueType/OpenType font files and also accepts a font file path. Font files unsupported by egui fall back to the built-in font.

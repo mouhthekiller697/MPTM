@@ -4,6 +4,12 @@
 use crate::util::read_trim;
 use crate::util::run;
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::sync::{Mutex, OnceLock};
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 #[derive(Clone, Default, Debug)]
 pub struct GpuInfo {
@@ -164,9 +170,7 @@ fn linux_drm_info() -> Vec<GpuInfo> {
             .or_else(|| read_trim(&base.join("label").to_string_lossy()))
             .unwrap_or_else(|| format!("{fallback} ({driver})"));
 
-        let util = read_trim(&base.join("gpu_busy_percent").to_string_lossy())
-            .or_else(|| read_trim(&base.join("gt_busy_percent").to_string_lossy()))
-            .and_then(|s| s.parse::<f32>().ok());
+        let util = linux_utilization(&base, &driver);
         let read_bytes = |file: &str| {
             read_trim(&base.join(file).to_string_lossy())
                 .and_then(|s| s.parse::<u64>().ok())
@@ -192,4 +196,129 @@ fn linux_drm_info() -> Vec<GpuInfo> {
         });
     }
     gpus
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+struct IdleSample {
+    idle_ms: u64,
+    sampled_at: Instant,
+}
+
+#[cfg(target_os = "linux")]
+fn linux_utilization(base: &Path, driver: &str) -> Option<f32> {
+    static IDLE_SAMPLES: OnceLock<Mutex<HashMap<PathBuf, IdleSample>>> = OnceLock::new();
+    let direct = [
+        base.join("gpu_busy_percent"),
+        base.join("gt_busy_percent"),
+        base.join("gt/gt0/gt_busy_percent"),
+        base.join("tile0/gt0/gt_busy_percent"),
+    ]
+    .iter()
+    .find_map(|path| {
+        read_trim(&path.to_string_lossy())
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+    });
+    if direct.is_some() {
+        return direct;
+    }
+
+    if driver != "i915" && driver != "xe" {
+        return None;
+    }
+
+    let mut samples = IDLE_SAMPLES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    linux_idle_utilization(base, Instant::now(), &mut samples)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_idle_utilization(
+    base: &Path,
+    now: Instant,
+    samples: &mut HashMap<PathBuf, IdleSample>,
+) -> Option<f32> {
+    let (path, idle_ms) = idle_residency(base)?;
+    let previous = samples.insert(
+        path,
+        IdleSample {
+            idle_ms,
+            sampled_at: now,
+        },
+    )?;
+    idle_busy_percent(previous, idle_ms, now)
+}
+
+#[cfg(target_os = "linux")]
+fn idle_residency(base: &Path) -> Option<(PathBuf, u64)> {
+    [
+        base.join("tile0/gt0/gtidle/idle_residency_ms"),
+        base.join("gt/gt0/rc6_residency_ms"),
+        base.join("power/rc6_residency_ms"),
+    ]
+    .iter()
+    .find_map(|path| {
+        read_trim(&path.to_string_lossy())
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|idle_ms| (path.clone(), idle_ms))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn idle_busy_percent(previous: IdleSample, idle_ms: u64, now: Instant) -> Option<f32> {
+    let elapsed_ms = now.duration_since(previous.sampled_at).as_secs_f32() * 1000.0;
+    if elapsed_ms <= 0.0 || idle_ms < previous.idle_ms {
+        return None;
+    }
+
+    let idle_ms = (idle_ms - previous.idle_ms) as f32;
+    Some((100.0 * (1.0 - idle_ms / elapsed_ms)).clamp(0.0, 100.0))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn test_dir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mpsm-gpu-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn reads_direct_utilization_counter() {
+        let base = test_dir();
+        fs::write(base.join("gpu_busy_percent"), "42\n").unwrap();
+
+        assert_eq!(linux_utilization(&base, "amdgpu"), Some(42.0));
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn calculates_intel_utilization_from_idle_residency() {
+        let base = test_dir();
+        let counter = base.join("gt/gt0/rc6_residency_ms");
+        fs::create_dir_all(counter.parent().unwrap()).unwrap();
+        fs::write(&counter, "1000").unwrap();
+        let mut samples = HashMap::new();
+        let previous = Instant::now();
+        assert_eq!(linux_idle_utilization(&base, previous, &mut samples), None);
+
+        fs::write(&counter, "1500").unwrap();
+        let now = previous + std::time::Duration::from_secs(1);
+        assert!((linux_idle_utilization(&base, now, &mut samples).unwrap() - 50.0).abs() < 0.1);
+        fs::remove_dir_all(base).unwrap();
+    }
 }
