@@ -8,7 +8,7 @@ use std::collections::HashMap;
 #[derive(Clone, Default, Debug)]
 pub struct GpuInfo {
     pub name: String,
-    pub util: f32,
+    pub util: Option<f32>,
     pub vram_used: u64,
     pub vram_total: u64,
     pub temp: Option<f32>,
@@ -103,7 +103,7 @@ fn nvidia_info() -> Vec<GpuInfo> {
         .filter_map(|line| {
             let mut it = line.split(',').map(str::trim);
             let name = it.next()?.to_string();
-            let util = it.next()?.parse().unwrap_or(0.0);
+            let util = it.next()?.parse().ok();
             let mib = |s: &str| {
                 s.parse::<f64>()
                     .map(|v| (v * 1024.0 * 1024.0) as u64)
@@ -159,8 +159,7 @@ fn linux_drm_info() -> Vec<GpuInfo> {
 
         let util = read_trim(&base.join("gpu_busy_percent").to_string_lossy())
             .or_else(|| read_trim(&base.join("gt_busy_percent").to_string_lossy()))
-            .and_then(|s| s.parse::<f32>().ok())
-            .unwrap_or(0.0);
+            .and_then(|s| s.parse::<f32>().ok());
         let read_bytes = |file: &str| {
             read_trim(&base.join(file).to_string_lossy())
                 .and_then(|s| s.parse::<u64>().ok())

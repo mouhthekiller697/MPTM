@@ -46,12 +46,32 @@ pub fn start(root: PathBuf, ctx: egui::Context) -> ScanHandle {
     let (st, cn) = (state.clone(), cancel.clone());
 
     thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        if is_virtual_tree(&root) {
+            let mut s = st.lock().unwrap();
+            s.total = 0;
+            s.running = false;
+            drop(s);
+            ctx.request_repaint();
+            return;
+        }
+
         let children: Vec<(String, PathBuf, bool)> = match std::fs::read_dir(&root) {
             Ok(rd) => rd
                 .filter_map(|e| e.ok())
                 .map(|e| {
                     let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
                     (e.file_name().to_string_lossy().into_owned(), e.path(), is_dir)
+                })
+                .filter(|(_, path, _)| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        !is_virtual_tree(path)
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        true
+                    }
                 })
                 .collect(),
             Err(_) => vec![],
@@ -95,6 +115,14 @@ pub fn start(root: PathBuf, ctx: egui::Context) -> ScanHandle {
     });
 
     ScanHandle { state, cancel }
+}
+
+#[cfg(target_os = "linux")]
+fn is_virtual_tree(path: &Path) -> bool {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    ["/proc", "/sys", "/dev"]
+        .iter()
+        .any(|root| path.starts_with(root))
 }
 
 fn dir_size(p: &Path, cancel: &AtomicBool) -> u64 {

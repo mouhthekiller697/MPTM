@@ -125,43 +125,8 @@ pub fn general(ui: &mut Ui, s: &Settings, st: &State) {
             100.0,
             C_CPU,
         );
-        match sn.gpus.first() {
-            Some(g) => {
-                let avg_util =
-                    sn.gpus.iter().map(|gpu| gpu.util).sum::<f32>() / sn.gpus.len() as f32;
-                let names = sn
-                    .gpus
-                    .iter()
-                    .map(|gpu| gpu.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let sub = format!(
-                    "{}{}",
-                    names,
-                    g.temp.map(|t| format!(" · {t:.0}°C")).unwrap_or_default()
-                );
-                metric(
-                    &mut c[1],
-                    s,
-                    "GPU",
-                    avg_util / 100.0,
-                    &format!("{avg_util:.0}%"),
-                    &sub,
-                    &[(&h.gpu, C_GPU)],
-                    100.0,
-                    C_GPU,
-                );
-            }
-            None => card(&mut c[1], s, "GPU", |ui| {
-                ui.label(mute(s, "No supported GPU telemetry found."));
-                ui.label(mute(
-                    s,
-                    "NVIDIA needs nvidia-smi; AMD is read from sysfs on Linux.",
-                ));
-            }),
-        }
         metric(
-            &mut c[2],
+            &mut c[1],
             s,
             "Memory (RAM)",
             ram,
@@ -177,6 +142,43 @@ pub fn general(ui: &mut Ui, s: &Settings, st: &State) {
             C_RAM,
         );
     });
+    ui.add_space(8.0);
+
+    if sn.gpus.is_empty() {
+        card(ui, s, "GPU", |ui| {
+            ui.label(mute(s, "No display adapters detected."));
+        });
+    } else {
+        let columns = sn.gpus.len().min(3);
+        ui.columns(columns, |cols| {
+            for (i, gpu) in sn.gpus.iter().enumerate() {
+                let col = i % columns;
+                card(&mut cols[col], s, &format!("GPU {}", i + 1), |ui| {
+                    ui.label(RichText::new(&gpu.name).strong());
+                    ui.horizontal(|ui| {
+                        match gpu.util {
+                            Some(util) => {
+                                ring(ui, s, util / 100.0, C_GPU, 68.0, &format!("{util:.0}%"));
+                                ui.vertical(|ui| {
+                                    ui.label(mute(s, "Utilization"));
+                                    if let Some(temp) = gpu.temp {
+                                        ui.label(format!("{temp:.0} °C"));
+                                    }
+                                    if let Some(power) = gpu.power_w {
+                                        ui.label(format!("{power:.0} W"));
+                                    }
+                                });
+                            }
+                            None => {
+                                ring(ui, s, 0.0, C_GPU, 68.0, "—");
+                                ui.label(mute(s, "Utilization unavailable"));
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
     ui.add_space(8.0);
 
     ui.columns(3, |c| {
@@ -278,7 +280,8 @@ pub fn general(ui: &mut Ui, s: &Settings, st: &State) {
     ui.add_space(8.0);
 
     card(ui, s, "Per-thread CPU load", |ui| {
-        ui.horizontal_wrapped(|ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            ui.horizontal_wrapped(|ui| {
             for (i, c) in sn.cores.iter().enumerate() {
                 ui.vertical(|ui| {
                     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 52.0), Sense::hover());
@@ -297,6 +300,7 @@ pub fn general(ui: &mut Ui, s: &Settings, st: &State) {
                     ui.label(RichText::new(format!("{i}")).small().color(s.pal().mute));
                 });
             }
+            });
         });
     });
 }
@@ -659,7 +663,7 @@ pub fn disks_tab(ui: &mut Ui, s: &Settings, st: &State, u: &mut DisksUi) {
             bar(ui, s, used as f32 / v.total.max(1) as f32, s.accent(), 8.0);
             ui.label(
                 RichText::new(format!(
-                    "{} used · {} free · {} total",
+                    "{} used · {} available · {} total",
                     bytes(used),
                     bytes(v.avail),
                     bytes(v.total)
