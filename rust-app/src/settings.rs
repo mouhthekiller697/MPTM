@@ -253,6 +253,7 @@ impl Settings {
         v.window_fill = p.panel;
         v.extreme_bg_color = p.panel2;
         v.faint_bg_color = p.panel2;
+        v.override_text_color = Some(p.fg);
         v.hyperlink_color = acc;
         v.selection.bg_fill = acc;
         v.selection.stroke = Stroke::new(1.0_f32, on_acc);

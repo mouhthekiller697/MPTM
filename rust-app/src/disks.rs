@@ -77,11 +77,16 @@ fn lsblk() -> Option<Vec<PhysDisk>> {
     )?;
     let json: Value = serde_json::from_str(&out).ok()?;
     let mounted = Disks::new_with_refreshed_list();
-    let used_of = |mount: &str| -> Option<u64> {
+    let space_of = |mount: &str| -> Option<(u64, u64)> {
         mounted
             .iter()
             .find(|d| d.mount_point().to_string_lossy() == mount)
-            .map(|d| d.total_space().saturating_sub(d.available_space()))
+            .map(|d| {
+                (
+                    d.total_space(),
+                    d.total_space().saturating_sub(d.available_space()),
+                )
+            })
     };
     let mut res = vec![];
     for d in json.get("blockdevices")?.as_array()? {
@@ -102,25 +107,29 @@ fn lsblk() -> Option<Vec<PhysDisk>> {
         if let Some(ch) = d["children"].as_array() {
             for c in ch {
                 let mount = text(&c["mountpoint"]);
+                let block_size = num(&c["size"]);
+                let (size, used) = space_of(&mount)
+                    .map(|(total, used)| (total, Some(used)))
+                    .unwrap_or((block_size, None));
                 parts.push(Part {
                     name: text(&c["name"]),
-                    size: num(&c["size"]),
+                    size,
                     fstype: text(&c["fstype"]),
-                    used: if mount.is_empty() {
-                        None
-                    } else {
-                        used_of(&mount)
-                    },
+                    used,
                     mount,
                 });
             }
         } else {
             let mount = text(&d["mountpoint"]);
+            let block_size = num(&d["size"]);
+            let (size, used) = space_of(&mount)
+                .map(|(total, used)| (total, Some(used)))
+                .unwrap_or((block_size, None));
             parts.push(Part {
                 name: text(&d["name"]),
-                size: num(&d["size"]),
+                size,
                 fstype: text(&d["fstype"]),
-                used: used_of(&mount),
+                used,
                 mount,
             });
         }

@@ -303,10 +303,15 @@ pub fn spawn(ctx: egui::Context, refresh_ms: Arc<AtomicU64>) -> Arc<Mutex<State>
                         },
                     );
                     if !snap.gpus.is_empty() {
-                        let count = snap.gpus.len() as f32;
+                        let gpu_utils: Vec<f32> =
+                            snap.gpus.iter().filter_map(|g| g.util).collect();
                         push(
                             &mut st.hist.gpu,
-                            snap.gpus.iter().map(|g| g.util).sum::<f32>() / count,
+                            if gpu_utils.is_empty() {
+                                0.0
+                            } else {
+                                gpu_utils.iter().sum::<f32>() / gpu_utils.len() as f32
+                            },
                         );
                         let total = snap.gpus.iter().map(|g| g.vram_total).sum::<u64>();
                         let used = snap.gpus.iter().map(|g| g.vram_used).sum::<u64>();

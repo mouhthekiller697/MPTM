@@ -23,6 +23,7 @@ use eframe::egui::{self, vec2, Frame, Margin, RichText, Stroke};
 use settings::Settings;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -100,6 +101,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.request_repaint_after(Duration::from_secs(1));
         // Re-apply theme / fonts only when something changed.
         if self.applied.as_ref() != Some(&self.settings) {
             let fonts_changed = match &self.applied {
@@ -184,7 +186,19 @@ impl eframe::App for App {
                     .inner_margin(Margin::same(if s.compact { 10.0 } else { 18.0 })),
             )
             .show(ctx, |ui| {
-                ui.label(RichText::new(self.tab.title()).heading().strong());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(self.tab.title()).heading().strong());
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new(chrono::Local::now().format("%Y-%m-%d · %H:%M:%S").to_string())
+                                    .small()
+                                    .color(p.mute),
+                            );
+                        },
+                    );
+                });
                 ui.add_space(8.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
